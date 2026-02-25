@@ -1,0 +1,16 @@
+{
+  "workspaceRoot": "C:\\Users\\DELL\\Desktop\\dashboard_base_002",
+  "filesFound": 116,
+  "filesParsed": 116,
+  "symbolsExtracted": 1323,
+  "symbolsEmbedded": 0,
+  "edgesCreated": {
+    "contains": 1323,
+    "calls": 901,
+    "childOf": 56,
+    "imports": 38,
+    "inheritance": 12
+  },
+  "parseErrors": [],
+  "durationMs": 1434
+}
