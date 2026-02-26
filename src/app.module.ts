@@ -7,11 +7,12 @@ import { ConfigModule } from '@nestjs/config';
 import { IndexingController } from './indexing/indexing.controller';
 import { IndexingService } from './indexing/indexing.service';
 import { EmbeddingsService } from './indexing/embeddings.service';
+import { JsonStoreService } from './indexing/json.store';
 // import { Neo4jService } from './indexing/neo4j.service';
 
 @Module({
   imports: [ConfigModule.forRoot(), IndexingModule],
   controllers: [AppController, IndexingController],
-  providers: [AppService, AstParserService, IndexingService, EmbeddingsService],
+  providers: [AppService, AstParserService, IndexingService, EmbeddingsService, JsonStoreService],
 })
 export class AppModule { }

@@ -20,6 +20,7 @@ export interface SymbolNode {
     filePath: string;
     startLine: number;
     endLine: number;
+    language: string;
     startCol: number;
     signature: string;
     isExported: boolean;
@@ -27,7 +28,7 @@ export interface SymbolNode {
     docComment: string;
     bodyText: string;
     embedding?: number[];
-    indexedAt: string;
+    indexedAt?: string;
 }
 
 export interface Edge {
@@ -297,6 +298,8 @@ export class JsonStoreService implements OnModuleInit {
             const score = this.cosineSimilarity(queryVector, sym.embedding, queryNorm);
             if (score > 0.3) scored.push({ ...sym, score });
         }
+
+        console.log(scored.length)
 
         return scored
             .sort((a, b) => b.score - a.score)

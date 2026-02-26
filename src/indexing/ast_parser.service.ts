@@ -2,16 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { parse, TSESTree } from '@typescript-eslint/typescript-estree';
 import * as crypto from 'crypto';
 import * as path from 'path';
-import { SymbolNode } from 'src/indexing/neo4j.service';
+import { SymbolNode } from './json.store';
 
 // Everything the parser extracts from one file
 export interface ParsedFile {
-    fileId: string;          // relative path (used as Neo4j node ID)
+    fileId: string;          // relative path, used as stable ID
     language: string;
     linesOfCode: number;
     symbols: SymbolNode[];
 
-    // Edges to store in Neo4j
+    // Edges to store in graph.json
     callEdges: { fromId: string; toName: string }[];
     childEdges: { childId: string; parentId: string }[];
     importEdges: { symbolId: string; fromFileId: string; toFilePath: string }[];
@@ -150,7 +150,7 @@ class FileParseContext {
                     const nsId = this.makeId(n.id.name, 'namespace', n.loc?.start.line ?? 0);
                     this.pushSymbol({
                         id: nsId, name: n.id.name, kind: 'namespace',
-                        filePath: this.filePath,
+                        filePath: this.filePath, language: this.language,
                         startLine: n.loc?.start.line ?? 0, endLine: n.loc?.end.line ?? 0,
                         startCol: n.loc?.start.column ?? 0,
                         signature: `namespace ${n.id.name}`,
@@ -172,7 +172,7 @@ class FileParseContext {
         const id = this.makeId(node.id.name, 'function', node.loc?.start.line ?? 0);
         this.pushSymbol({
             id, name: node.id.name, kind: 'function',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature: this.fnSignature(node.id.name, node, false),
@@ -192,7 +192,7 @@ class FileParseContext {
             const id = this.makeId(name, isArrow ? 'function' : 'variable', decl.loc?.start.line ?? 0);
             const sym: SymbolNode = {
                 id, name, kind: isArrow ? 'function' : 'variable',
-                filePath: this.filePath,
+                filePath: this.filePath, language: this.language,
                 startLine: decl.loc?.start.line ?? 0, endLine: decl.loc?.end.line ?? 0,
                 startCol: decl.loc?.start.column ?? 0,
                 signature: `${node.kind} ${name}${isArrow ? ' = (...) => ...' : ''}`,
@@ -225,7 +225,7 @@ class FileParseContext {
 
         this.pushSymbol({
             id: classId, name, kind: 'class',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature, isExported: false, isAsync: false,
@@ -262,7 +262,7 @@ class FileParseContext {
 
         this.pushSymbol({
             id, name: mName, kind: 'method',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature: `${className}.${staticPrefix}${kindPrefix}${mName}(${params})${retType}`,
@@ -283,7 +283,7 @@ class FileParseContext {
 
         this.pushSymbol({
             id, name: pName, kind: 'property',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature: `${className}.${pName}${typeAnn}`,
@@ -302,7 +302,7 @@ class FileParseContext {
 
         this.pushSymbol({
             id, name, kind: 'interface',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature: `interface ${name}${extendsNames.length ? ` extends ${extendsNames.join(', ')}` : ''}`,
@@ -321,7 +321,7 @@ class FileParseContext {
         const id = this.makeId(name, 'type', node.loc?.start.line ?? 0);
         this.pushSymbol({
             id, name, kind: 'type',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature: `type ${name} = ${this.slice(node.typeAnnotation).slice(0, 120)}`,
@@ -338,7 +338,7 @@ class FileParseContext {
         const members = node.members.map((m: any) => this.memberName(m.id) ?? '?').join(', ');
         this.pushSymbol({
             id, name, kind: 'enum',
-            filePath: this.filePath,
+            filePath: this.filePath, language: this.language,
             startLine: node.loc?.start.line ?? 0, endLine: node.loc?.end.line ?? 0,
             startCol: node.loc?.start.column ?? 0,
             signature: `enum ${name} { ${members} }`,
@@ -364,7 +364,7 @@ class FileParseContext {
             const id = this.makeId(`import:${localName}`, 'import', node.loc?.start.line ?? 0);
             this.pushSymbol({
                 id, name: localName, kind: 'import',
-                filePath: this.filePath,
+                filePath: this.filePath, language: this.language,
                 startLine: node.loc?.start.line ?? 0, endLine: node.loc?.start.line ?? 0,
                 startCol: 0,
                 signature: `import { ${imported} as ${localName} } from '${modulePath}'`,
@@ -455,7 +455,7 @@ class FileParseContext {
         const dir = this.filePath.split('/').slice(0, -1).join('/');
         const exts = ['.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.js'];
         const base = `${dir}/${modulePath}`.replace(/\/\.\//g, '/');
-        // Return without extension; Neo4j will MERGE to existing file or create stub
+        // Return without extension; store will create a stub File entry if not found
         for (const ext of exts) {
             if (base.endsWith(ext)) return base;
         }

@@ -4,11 +4,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { glob } from 'glob';
 import { AstParserService } from './ast_parser.service';
-import { SymbolNode } from 'src/indexing/neo4j.service'
+import { JsonStoreService, SymbolNode } from './json.store';
 import { EmbeddingsService } from './embeddings.service';
 
 export interface IndexReport {
     workspaceRoot: string;
+    storeFile: string;
     filesFound: number;
     filesParsed: number;
     symbolsExtracted: number;
@@ -31,26 +32,21 @@ export class IndexingService {
     constructor(
         private config: ConfigService,
         private parser: AstParserService,
-        // private neo4j: Neo4jService,
+        private store: JsonStoreService,
         private embeddings: EmbeddingsService,
     ) { }
 
-    // ─────────────────────────────────────────────────────────────────────
-    //  FULL PIPELINE:  discover → parse AST → graph → embed
-    // ─────────────────────────────────────────────────────────────────────
     async indexWorkspace(): Promise<IndexReport> {
-        const workspaceRoot = path.resolve(
-            this.config.get('WORKSPACE_ROOT', './workspace'),
-        );
+        const workspaceRoot = path.resolve(this.config.get('WORKSPACE_ROOT', './workspace'));
         const startMs = Date.now();
         this.logger.log(`\n🚀 Starting AST indexing for: ${workspaceRoot}\n`);
 
-        // ── Step 0: discover files ────────────────────────────────
         const files = await this.discoverFiles(workspaceRoot);
         this.logger.log(`📂 Found ${files.length} files`);
 
         const report: IndexReport = {
             workspaceRoot,
+            storeFile: this.config.get('STORE_DIR', './data') + '/graph.json',
             filesFound: files.length,
             filesParsed: 0,
             symbolsExtracted: 0,
@@ -60,10 +56,8 @@ export class IndexingService {
             durationMs: 0,
         };
 
-        // Accumulate all symbols for batch embedding
         const allSymbols: SymbolNode[] = [];
 
-        // ── Step 1-3 per file: parse AST → store nodes + edges ───
         for (let i = 0; i < files.length; i++) {
             const relPath = files[i];
             const absPath = path.join(workspaceRoot, relPath);
@@ -71,54 +65,37 @@ export class IndexingService {
 
             try {
                 const source = fs.readFileSync(absPath, 'utf-8');
-
-                // ── Step 1: Parse AST ─────────────────────────────────
                 const parsed = this.parser.parse(relPath, source);
                 report.filesParsed++;
 
-                // ── Step 2: Store File node ───────────────────────────
-                // await this.neo4j.upsertFile({
-                //     id: relPath,
-                //     path: relPath,
-                //     language: parsed.language,
-                //     linesOfCode: parsed.linesOfCode,
-                // });
+                this.store.upsertFile({
+                    id: relPath, path: relPath,
+                    language: parsed.language, linesOfCode: parsed.linesOfCode,
+                });
 
                 if (!parsed.symbols.length) continue;
 
-                // ── Step 3a: Store Symbol nodes (batch) ───────────────
-                // await this.neo4j.upsertSymbols(parsed.symbols);
+                this.store.upsertSymbols(parsed.symbols);
                 report.symbolsExtracted += parsed.symbols.length;
                 allSymbols.push(...parsed.symbols);
 
-                // ── Step 3b: Create edges ─────────────────────────────
+                this.store.linkFileToSymbols(relPath, parsed.symbols.map(s => s.id));
+                report.edgesCreated.contains += parsed.symbols.length;
 
-                // (File)-[:CONTAINS]->(Symbol) for top-level symbols
-                const symbolIds = parsed.symbols.map(s => s.id);
-                // await this.neo4j.linkFileToSymbols(relPath, symbolIds);
-                report.edgesCreated.contains += symbolIds.length;
-
-                // (Symbol)-[:CALLS]->(Symbol)
                 if (parsed.callEdges.length) {
-                    // await this.neo4j.linkCalls(parsed.callEdges);
+                    this.store.linkCalls(parsed.callEdges);
                     report.edgesCreated.calls += parsed.callEdges.length;
                 }
-
-                // (Symbol)-[:CHILD_OF]->(Symbol)  — methods inside classes etc
                 if (parsed.childEdges.length) {
-                    // await this.neo4j.linkChildOf(parsed.childEdges);
+                    this.store.linkChildOf(parsed.childEdges);
                     report.edgesCreated.childOf += parsed.childEdges.length;
                 }
-
-                // (Symbol)-[:IMPORTS_FROM]->(File)
                 if (parsed.importEdges.length) {
-                    // await this.neo4j.linkImports(parsed.importEdges);
+                    this.store.linkImports(parsed.importEdges);
                     report.edgesCreated.imports += parsed.importEdges.length;
                 }
-
-                // (Symbol)-[:EXTENDS / IMPLEMENTS]->(Symbol)
                 if (parsed.inheritanceEdges.length) {
-                    // await this.neo4j.linkInheritance(parsed.inheritanceEdges);
+                    this.store.linkInheritance(parsed.inheritanceEdges);
                     report.edgesCreated.inheritance += parsed.inheritanceEdges.length;
                 }
 
@@ -135,18 +112,19 @@ export class IndexingService {
             }
         }
 
-        // ── Step 4: Batch embed all symbols → store vectors in Neo4j ─
         this.logger.log(`\n🧠 Step 4: Embedding ${allSymbols.length} symbols...`);
-        // const embeddingResults = await this.embeddings.embedSymbols(allSymbols);
+        const embeddingResults = await this.embeddings.embedSymbols(allSymbols);
 
-        // if (embeddingResults.length) {
-        //     // await this.neo4j.setSymbolEmbeddings(embeddingResults);
-        //     report.symbolsEmbedded = embeddingResults.length;
-        //     this.logger.log(`✅ Stored ${embeddingResults.length} embedding vectors in Neo4j`);
-        // }
+        if (embeddingResults.length) {
+            this.store.setSymbolEmbeddings(embeddingResults);
+            report.symbolsEmbedded = embeddingResults.length;
+            this.logger.log(`✅ Stored ${embeddingResults.length} embedding vectors`);
+        }
+
+        this.store.save();
+        this.logger.log(`💾 Saved graph.json`);
 
         report.durationMs = Date.now() - startMs;
-
         this.logger.log(`
 ╔══════════════════════════════════════════════════════╗
 ║  AST INDEXING COMPLETE                               ║
@@ -160,44 +138,35 @@ export class IndexingService {
 ║  IMPORTS edges    : ${String(report.edgesCreated.imports).padEnd(31)}║
 ║  EXTENDS/IMPL     : ${String(report.edgesCreated.inheritance).padEnd(31)}║
 ║  Errors           : ${String(report.parseErrors.length).padEnd(31)}║
-║  Duration         : ${(report.durationMs / 1000).toFixed(1).padEnd(28)}s ║
+║  Duration         : ${(report.durationMs / 1000).toFixed(1).padEnd(28)}║
 ╚══════════════════════════════════════════════════════╝
     `);
-
-        fs.writeFileSync('report.json', JSON.stringify(allSymbols, null, 2));
 
         return report;
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // INDEX SINGLE FILE (for incremental updates)
-    // ─────────────────────────────────────────────────────────────
     async indexFile(relPath: string): Promise<{
         symbols: number;
         embedded: number;
         edges: Record<string, number>;
     }> {
         const workspaceRoot = path.resolve(this.config.get('WORKSPACE_ROOT', './workspace'));
-        const absPath = path.join(workspaceRoot, relPath);
-        const source = fs.readFileSync(absPath, 'utf-8');
-
+        const source = fs.readFileSync(path.join(workspaceRoot, relPath), 'utf-8');
         const parsed = this.parser.parse(relPath, source);
 
-        // await this.neo4j.upsertFile({
-        //     id: relPath, path: relPath,
-        //     language: parsed.language, linesOfCode: parsed.linesOfCode,
-        // });
+        this.store.removeFile(relPath);
+        this.store.upsertFile({ id: relPath, path: relPath, language: parsed.language, linesOfCode: parsed.linesOfCode });
+        this.store.upsertSymbols(parsed.symbols);
+        this.store.linkFileToSymbols(relPath, parsed.symbols.map(s => s.id));
+        if (parsed.callEdges.length) this.store.linkCalls(parsed.callEdges);
+        if (parsed.childEdges.length) this.store.linkChildOf(parsed.childEdges);
+        if (parsed.importEdges.length) this.store.linkImports(parsed.importEdges);
+        if (parsed.inheritanceEdges.length) this.store.linkInheritance(parsed.inheritanceEdges);
 
-        // await this.neo4j.upsertSymbols(parsed.symbols);
-        // await this.neo4j.linkFileToSymbols(relPath, parsed.symbols.map(s => s.id));
-        // if (parsed.callEdges.length) await this.neo4j.linkCalls(parsed.callEdges);
-        // if (parsed.childEdges.length) await this.neo4j.linkChildOf(parsed.childEdges);
-        // if (parsed.importEdges.length) await this.neo4j.linkImports(parsed.importEdges);
-        // if (parsed.inheritanceEdges.length) await this.neo4j.linkInheritance(parsed.inheritanceEdges);
-
-        // Embed this file's symbols
         const embResults = await this.embeddings.embedSymbols(parsed.symbols);
-        // if (embResults.length) await this.neo4j.setSymbolEmbeddings(embResults);
+        if (embResults.length) this.store.setSymbolEmbeddings(embResults);
+
+        this.store.save();
 
         return {
             symbols: parsed.symbols.length,
@@ -212,13 +181,11 @@ export class IndexingService {
         };
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // SEMANTIC SEARCH — embed query → Neo4j vector search
-    // ─────────────────────────────────────────────────────────────
-    // async semanticSearch(query: string, topK = 10): Promise<any[]> {
-    //     const vector = await this.embeddings.embedText(query);
-    //     return this.neo4j.vectorSearch(vector, topK);
-    // }
+    async semanticSearch(query: string, topK = 10): Promise<any[]> {
+        const vector = await this.embeddings.jinaEmbedText(query);
+        // console.log("Query embedding generated...", vector)
+        return this.store.vectorSearch(vector, topK);
+    }
 
     // ─────────────────────────────────────────────────────────────
     // FILE DISCOVERY
