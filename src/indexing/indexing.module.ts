@@ -5,9 +5,10 @@ import { IndexingController } from './indexing.controller';
 import { ConfigService } from '@nestjs/config';
 import { EmbeddingsService } from './embeddings.service';
 import { JsonStoreService } from './json.store';
+import { QdrantService } from './qdrant.service';
 
 @Module({
-  providers: [IndexingService, AstParserService, ConfigService, EmbeddingsService, JsonStoreService],
+  providers: [IndexingService, AstParserService, ConfigService, EmbeddingsService, JsonStoreService, QdrantService],
   controllers: [IndexingController]
 })
 export class IndexingModule { }

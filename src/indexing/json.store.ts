@@ -253,6 +253,22 @@ export class JsonStoreService implements OnModuleInit {
         return { file, symbols, edges };
     }
 
+    /** Get all edges touching the given symbol IDs */
+    getEdgesForSymbols(symbolIds: Set<string>): Edge[] {
+        return this.store.edges.filter((e) => symbolIds.has(e.from) || symbolIds.has(e.to));
+    }
+
+    /** Get symbol IDs reachable from the given set via one hop (symbol-to-symbol edges only) */
+    getNeighborSymbolIds(symbolIds: Set<string>, edges?: Edge[]): Set<string> {
+        const es = edges ?? this.getEdgesForSymbols(symbolIds);
+        const next = new Set<string>();
+        for (const e of es) {
+            if (symbolIds.has(e.from) && this.store.symbols[e.to]) next.add(e.to);
+            if (symbolIds.has(e.to) && this.store.symbols[e.from]) next.add(e.from);
+        }
+        return next;
+    }
+
     getCallGraph(symbolName: string): {
         symbol: SymbolNode;
         calls: SymbolNode[];

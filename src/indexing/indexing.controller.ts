@@ -17,7 +17,15 @@ export class IndexingController {
 
     @Post('semantic-search')
     async semanticSearch(@Body('input') query: string, @Body('topK') topK = 7) {
-        console.log(query);
         return this.indexingService.semanticSearch(query, topK);
+    }
+
+    @Post('semantic-search/traverse')
+    async traverseSearchResults(
+        @Body('input') query: string,
+        @Body('topK') topK = 7,
+        @Body('depth') depth?: number,
+    ) {
+        return this.indexingService.traverseSearchResults(query, topK, { depth });
     }
 };

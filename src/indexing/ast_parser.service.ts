@@ -29,6 +29,37 @@ export class AstParserService {
         const language = this.detectLanguage(filePath);
         const linesOfCode = source.split('\n').length;
 
+        // CSS and HTML: create a single file-level symbol (no TS AST parsing)
+        const ext = path.extname(filePath).toLowerCase();
+        if (ext === '.css' || ext === '.html') {
+            const basename = path.basename(filePath);
+            const fileSymbol: SymbolNode = {
+                id: `${filePath}::file::${basename}::1`,
+                name: basename,
+                kind: 'file',
+                filePath,
+                language,
+                startLine: 1,
+                endLine: linesOfCode,
+                startCol: 0,
+                signature: `${ext === '.css' ? 'CSS' : 'HTML'} file: ${basename}`,
+                isExported: false,
+                isAsync: false,
+                docComment: '',
+                bodyText: source.slice(0, 8000), // cap for embedding
+            };
+            return {
+                fileId: filePath,
+                language,
+                linesOfCode,
+                symbols: [fileSymbol],
+                callEdges: [],
+                childEdges: [],
+                importEdges: [],
+                inheritanceEdges: [],
+            };
+        }
+
         let program: TSESTree.Program;
         try {
             program = parse(source, {
@@ -63,7 +94,7 @@ export class AstParserService {
 
     detectLanguage(filePath: string): string {
         const ext = path.extname(filePath).toLowerCase();
-        return { '.ts': 'typescript', '.tsx': 'tsx', '.js': 'javascript', '.jsx': 'jsx' }[ext] ?? 'typescript';
+        return { '.ts': 'typescript', '.tsx': 'tsx', '.js': 'javascript', '.jsx': 'jsx', '.css': 'css', '.html': 'html' }[ext] ?? 'typescript';
     }
 }
 
@@ -453,7 +484,7 @@ class FileParseContext {
 
     private resolveRelative(modulePath: string): string {
         const dir = this.filePath.split('/').slice(0, -1).join('/');
-        const exts = ['.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.js'];
+        const exts = ['.ts', '.tsx', '.js', '.jsx', '.css', '.html', '/index.ts', '/index.js'];
         const base = `${dir}/${modulePath}`.replace(/\/\.\//g, '/');
         // Return without extension; store will create a stub File entry if not found
         for (const ext of exts) {

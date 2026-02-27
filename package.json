@@ -25,6 +25,7 @@
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
     "@openrouter/sdk": "^0.9.11",
+    "@qdrant/js-client-rest": "^1.17.0",
     "neo4j-driver": "^6.0.1",
     "openai": "^6.25.0",
     "reflect-metadata": "^0.2.2",
